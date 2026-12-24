@@ -1,5 +1,9 @@
 # Fogharbor Courier · 雾港送信人
 
+[![make.fun · best-open-world-game-20261224-0000](https://make.fun/badge/best-open-world-game-20261224-0000.svg)](https://make.fun/bounty/best-open-world-game-20261224-0000?utm_source=github&utm_medium=readme&utm_campaign=best-open-world-game-20261224-0000)
+[![rank](https://make.fun/badge/best-open-world-game-20261224-0000/kongshan2026/fogharbor-courier/rank.svg)](https://make.fun/bounty/best-open-world-game-20261224-0000/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=best-open-world-game-20261224-0000)
+[![reward](https://make.fun/badge/best-open-world-game-20261224-0000/kongshan2026/fogharbor-courier/reward.svg)](https://make.fun/bounty/best-open-world-game-20261224-0000?utm_source=github&utm_medium=readme&utm_campaign=best-open-world-game-20261224-0000)
+
 A top-down open-world delivery game on one small foggy island. Five landmarks —
 Fish Market, Clock Tower, Hill Shrine, Ferry Dock and the Fog Lighthouse on
 its own islet — six deliveries that walk you across the whole map, and three
