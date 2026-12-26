@@ -8,7 +8,7 @@ import {
 } from './world.js';
 import { drawWorld } from './render.js';
 import { drawHud } from './hud.js';
-import { sfx, setMuted, isMuted } from './audio.js';
+import { sfx, setMuted, isMuted, startBgm, updateBgm } from './audio.js';
 
 const canvas = document.getElementById('game');
 const ctx = canvas.getContext('2d');
@@ -41,12 +41,21 @@ const state = {
   hearts: 0,
   shellsTaken: new Set(),
   stamina: 100,
+  sprinting: false,
   dialogue: null,
   pendingAction: null,
   toast: null,
   waypoint: null,
+  tutorialStep: 0,
+  tutorialDone: false,
+  tutorialStart: null,
+  usedVehicle: false,
   cam: { x: 545, y: 1045, zoom: 0.92 },
 };
+
+function startGame() {
+  if (!state.started) { state.started = true; startBgm(); }
+}
 
 const SMALL_TALK = {
   pip: ['Pip: I counted forty-one gulls today. A new record!'],
@@ -72,6 +81,19 @@ function refreshObjective() {
     return;
   }
   const person = personById(state.carrying ? state.quest.to : state.quest.from);
+  // Quests 5/6 cross the channel: until the player is actually rowing (or has
+  // already landed on the far shore), guide to the boat at the pier instead
+  // of drawing the golden route straight across the water.
+  const onLighthouseIslet = state.player.x > 1900 && state.player.y < 620;
+  const needsBoatOut = state.questIdx === 4 && state.carrying && state.player.mode !== 'boat' && !onLighthouseIslet;
+  const needsBoatBack = state.questIdx === 5 && state.carrying && state.player.mode !== 'boat' && onLighthouseIslet;
+  if (needsBoatOut || needsBoatBack) {
+    state.objective = {
+      x: state.boat.x, y: state.boat.y, personId: person.id,
+      placeName: `the boat at the pier (F to board) → ${placeName(person)}`,
+    };
+    return;
+  }
   state.objective = { x: person.x, y: person.y, personId: person.id, placeName: placeName(person) };
 }
 
@@ -92,6 +114,8 @@ function save() {
       bike: state.bike,
       boat: state.boat,
       finished: state.finished,
+      tutorialDone: state.tutorialDone,
+      usedVehicle: state.usedVehicle,
     }));
   } catch { /* private mode: play without saving */ }
 }
@@ -108,6 +132,9 @@ function load() {
     state.hearts = data.hearts || 0;
     state.shellsTaken = new Set(data.shells || []);
     state.finished = Boolean(data.finished);
+    state.usedVehicle = Boolean(data.usedVehicle);
+    // Returning players with progress skip the tutorial; fresh saves see it.
+    state.tutorialDone = Boolean(data.tutorialDone) || state.questIdx > 0 || state.carrying || state.finished;
     if (data.player && isLand(data.player.x, data.player.y)) {
       state.player.x = data.player.x;
       state.player.y = data.player.y;
@@ -160,6 +187,38 @@ function advanceDialogue() {
   save();
 }
 
+function skipTutorial() {
+  if (state.tutorialDone) return;
+  state.tutorialDone = true;
+  toast('Tutorial skipped — follow the golden route! 已跳过引导，跟金色虚线走。', 3.5);
+  save();
+}
+
+function updateTutorial() {
+  const skipEl = document.getElementById('tutorial-skip');
+  if (skipEl) skipEl.style.display = state.started && !state.tutorialDone && !shot ? 'block' : 'none';
+  if (state.tutorialDone || !state.started || shot) return;
+  if (!state.tutorialStart) state.tutorialStart = { x: state.player.x, y: state.player.y };
+  // Cascade: a player who already did a later step (e.g. rode the bike to
+  // deliver) advances through it immediately instead of being sent back.
+  let advanced = true;
+  while (advanced && !state.tutorialDone) {
+    advanced = false;
+    const step = state.tutorialStep;
+    const moved = Math.hypot(state.player.x - state.tutorialStart.x, state.player.y - state.tutorialStart.y);
+    if (step === 0 && moved > 70) { state.tutorialStep = 1; advanced = true; }
+    else if (step === 1 && state.carrying) { state.tutorialStep = 2; advanced = true; }
+    else if (step === 2 && state.questIdx >= 1) { state.tutorialStep = 3; advanced = true; }
+    else if (step === 3 && (state.usedVehicle || state.player.mode !== 'foot')) {
+      state.tutorialDone = true;
+      toast('🎉 Tutorial complete! You know the island now. 引导完成，开始送信吧！', 4.5);
+      sfx('deliver');
+      save();
+    }
+    if (advanced && !state.tutorialDone) sfx('talk');
+  }
+}
+
 function interact() {
   if (!state.started) {
     state.started = true;
@@ -197,10 +256,27 @@ function interact() {
   toast(state.quest ? `Your task: ${state.objective.placeName}. Follow the golden route.` : 'Free roam: shells, shores and sunsets await.');
 }
 
+// Nearest spot around (x, y) where `mode` can legally stand, ring-searching
+// outward. Used so parking/mounting/landing never drops anyone inside a
+// house or landmark collider, where every step would be blocked (soft-lock).
+function findStandSpot(x, y, mode, maxR = 150) {
+  if (canStand(x, y, mode)) return { x, y };
+  for (let r = 14; r <= maxR; r += 12) {
+    for (let i = 0; i < 24; i++) {
+      const a = (i / 24) * Math.PI * 2;
+      const sx = x + Math.cos(a) * r;
+      const sy = y + Math.sin(a) * r;
+      if (canStand(sx, sy, mode)) return { x: sx, y: sy };
+    }
+  }
+  return null;
+}
+
 function tryVehicle() {
   const p = state.player;
   if (p.mode === 'bike') {
-    state.bike = { x: p.x, y: p.y + 26, angle: p.angle };
+    const spot = findStandSpot(p.x, p.y + 26, 'foot') || { x: p.x, y: p.y };
+    state.bike = { x: spot.x, y: spot.y, angle: p.angle };
     p.mode = 'foot';
     toast('Bicycle parked. It will wait right here.');
     save();
@@ -214,7 +290,7 @@ function tryVehicle() {
         const a = (i / 24) * Math.PI * 2;
         const x = p.x + Math.cos(a) * r;
         const y = p.y + Math.sin(a) * r;
-        if (!isLand(x, y)) continue;
+        if (!canStand(x, y, 'foot')) continue;
         const score = r - (onDeck(x, y) ? 46 : 0);
         if (!best || score < best.score) best = { x, y, score };
       }
@@ -233,20 +309,36 @@ function tryVehicle() {
     sfx('blocked');
     return;
   }
-  if (Math.hypot(state.bike.x - p.x, state.bike.y - p.y) < 88) {
+  // Both vehicles in reach (bike parked by the pier): take the nearer one,
+  // so F can always board the boat instead of re-mounting the bicycle.
+  const bikeDist = Math.hypot(state.bike.x - p.x, state.bike.y - p.y);
+  const boatDist = Math.hypot(state.boat.x - p.x, state.boat.y - p.y);
+  const candidates = [];
+  if (bikeDist < 88) candidates.push({ kind: 'bike', dist: bikeDist });
+  if (boatDist < 125) candidates.push({ kind: 'boat', dist: boatDist });
+  candidates.sort((a, b) => a.dist - b.dist);
+  if (candidates.length && candidates[0].kind === 'bike') {
+    const spot = findStandSpot(state.bike.x, state.bike.y, 'bike');
+    if (!spot) { toast('The bicycle is wedged in — walk closer and try again.'); return; }
+    state.bike = { x: spot.x, y: spot.y, angle: state.bike.angle };
     p.mode = 'bike';
-    p.x = state.bike.x;
-    p.y = state.bike.y;
+    p.x = spot.x;
+    p.y = spot.y;
     p.angle = state.bike.angle;
+    state.usedVehicle = true;
     toast('🚲 Riding! Fast on roads — but the shrine hill is too steep.');
     save();
     return;
   }
-  if (Math.hypot(state.boat.x - p.x, state.boat.y - p.y) < 125) {
+  if (candidates.length && candidates[0].kind === 'boat') {
+    const spot = findStandSpot(state.boat.x, state.boat.y, 'boat');
+    if (!spot) { toast('The boat is beached — walk closer and try again.'); return; }
+    state.boat = { x: spot.x, y: spot.y, angle: state.boat.angle };
     p.mode = 'boat';
-    p.x = state.boat.x;
-    p.y = state.boat.y;
+    p.x = spot.x;
+    p.y = spot.y;
     p.angle = state.boat.angle;
+    state.usedVehicle = true;
     toast('⛵ Rowing! Cross the channel north to the lighthouse islet.');
     sfx('splash');
     save();
@@ -257,6 +349,7 @@ function tryVehicle() {
 
 const keys = new Set();
 let hillToastAt = 0;
+let waypointCheck = null; // {x, y, t} last stuck-check sample
 
 window.addEventListener('keydown', (event) => {
   const key = event.key.toLowerCase();
@@ -264,16 +357,17 @@ window.addEventListener('keydown', (event) => {
   if (event.repeat) return;
   keys.add(key);
   if (!state.started && key !== 'm') {
-    state.started = true;
+    startGame();
     return;
   }
   if (key === 'e' || key === ' ') interact();
   else if (key === 'f') tryVehicle();
   else if (key === 'm') state.mapOpen = !state.mapOpen;
+  else if (key === 't') skipTutorial();
   else if (key === 'escape') state.mapOpen = false;
   else if (key === 'n') {
     setMuted(!isMuted());
-    toast(isMuted() ? 'Sound off (N to unmute).' : 'Sound on.');
+    toast(isMuted() ? 'Sound off 静音 (N to unmute).' : 'Sound on 声音开.');
   } else if (key === 'r' && event.shiftKey) {
     try { localStorage.removeItem(SAVE_KEY); } catch { /* ignore */ }
     toast('Save cleared. Reload the page for a fresh island run.', 5);
@@ -283,10 +377,11 @@ window.addEventListener('keydown', (event) => {
   }
 });
 window.addEventListener('keyup', (event) => keys.delete(event.key.toLowerCase()));
+window.addEventListener('blur', () => keys.clear());
 
 canvas.addEventListener('click', (event) => {
   if (!state.started) {
-    state.started = true;
+    startGame();
     return;
   }
   if (state.dialogue) {
@@ -299,9 +394,24 @@ canvas.addEventListener('click', (event) => {
   const sy = (event.clientY - rect.top) * (720 / rect.height);
   const wx = state.cam.x + (sx - 640) / state.cam.zoom;
   const wy = state.cam.y + (sy - 360) / state.cam.zoom;
-  state.waypoint = { x: Math.max(30, Math.min(WORLD.w - 30, wx)), y: Math.max(30, Math.min(WORLD.h - 30, wy)) };
-  toast('Waypoint set — walking there. WASD takes back control.', 2.2);
+  state.waypoint = { x: Math.max(30, Math.min(WORLD.w - 30, wx)), y: Math.max(30, Math.min(WORLD.h - 30, wy)), at: performance.now() / 1000 };
+  waypointCheck = null;
+  toast('📍 Walking there — tap again to change. 正在走过去，点别处改方向。', 2.2);
 });
+
+// Touch controls (shown on coarse pointers via CSS): E talk, F vehicle, M map.
+// Tap-to-walk already works through the canvas click handler.
+for (const [id, action] of [
+  ['btn-e', () => { if (!state.started) { startGame(); return; } interact(); }],
+  ['btn-f', () => { if (!state.started) { startGame(); return; } tryVehicle(); }],
+  ['btn-m', () => { if (state.started) state.mapOpen = !state.mapOpen; }],
+]) {
+  const el = document.getElementById(id);
+  if (el) el.addEventListener('click', (event) => { event.preventDefault(); event.stopPropagation(); action(); });
+}
+
+const skipBtn = document.getElementById('tutorial-skip');
+if (skipBtn) skipBtn.addEventListener('click', (event) => { event.preventDefault(); event.stopPropagation(); skipTutorial(); skipBtn.style.display = 'none'; });
 
 canvas.addEventListener('wheel', (event) => {
   event.preventDefault();
@@ -340,10 +450,15 @@ function updatePlayer(dt) {
   }
   const len = Math.hypot(dx, dy);
   p.moving = len > 0 && !state.dialogue && !state.mapOpen && state.started;
-  if (!p.moving) return;
+  if (!p.moving) { state.sprinting = false; waypointCheck = null; return; }
   dx /= len;
   dy /= len;
-  const sprinting = (keys.has('shift')) && p.mode === 'foot' && state.stamina > 1;
+  // Hysteresis: once exhausted, sprint stays locked until stamina recovers
+  // past 20, so holding Shift at 0 actually refills instead of sputtering.
+  if (state.stamina <= 1) state.sprintLocked = true;
+  if (state.stamina > 20) state.sprintLocked = false;
+  const sprinting = (keys.has('shift')) && p.mode === 'foot' && !state.sprintLocked;
+  state.sprinting = sprinting;
   let speed = p.mode === 'bike' ? 430 : p.mode === 'boat' ? 365 : sprinting ? 305 : 195;
   if (p.mode === 'foot' && isHill(p.x, p.y)) speed *= 0.78;
   if (sprinting) state.stamina = Math.max(0, state.stamina - dt * 26);
@@ -362,6 +477,24 @@ function updatePlayer(dt) {
       toast('Too steep for the bicycle — press F and walk the shrine steps.');
       sfx('blocked');
     }
+  }
+  // Waypoint stuck detection: straight-line walking into a wall/shore would
+  // otherwise march in place forever. If actual progress over ~0.6s is less
+  // than half the expected distance, give up and tell the player.
+  if (state.waypoint && dx !== 0 || state.waypoint && dy !== 0) {
+    if (!waypointCheck) waypointCheck = { x: p.x, y: p.y, t: 0 };
+    waypointCheck.t += dt;
+    if (waypointCheck.t >= 0.6) {
+      const progressed = Math.hypot(p.x - waypointCheck.x, p.y - waypointCheck.y);
+      if (progressed < speed * waypointCheck.t * 0.5) {
+        state.waypoint = null;
+        toast('The way is blocked — steer around it with WASD, then click again.');
+        sfx('blocked');
+      }
+      waypointCheck = null;
+    }
+  } else {
+    waypointCheck = null;
   }
   p.phase += dt * (p.mode === 'foot' ? (sprinting ? 13 : 9.5) : 7);
   if (p.mode === 'bike') state.bike = { x: p.x, y: p.y, angle: p.angle };
@@ -408,14 +541,16 @@ function updatePeople(dt) {
       const r = Math.random() * person.wander;
       const tx = person.homeX + Math.cos(a) * r;
       const ty = person.homeY + Math.sin(a) * r * 0.75;
-      if (isLand(tx, ty)) { person.tx = tx; person.ty = ty; }
+      if (canStand(tx, ty, 'foot')) { person.tx = tx; person.ty = ty; }
       person.wait = 1 + Math.random() * 3.4;
       person.moving = false;
     } else {
       person.moving = true;
       person.dir = dx > 0 ? 1 : -1;
-      person.x += (dx / dist) * 52 * dt;
-      person.y += (dy / dist) * 52 * dt;
+      const nx = person.x + (dx / dist) * 52 * dt;
+      const ny = person.y + (dy / dist) * 52 * dt;
+      if (canStand(nx, ny, 'foot')) { person.x = nx; person.y = ny; }
+      else { person.tx = person.x; person.ty = person.y; person.wait = 0.6; person.moving = false; }
       person.phase += dt * 7;
     }
   }
@@ -425,19 +560,21 @@ function updatePeople(dt) {
 function update(dt) {
   if (state.frozen) return;
   state.dayT = (state.dayT + dt / 380) % 1;
+  if (state.started) updateBgm(state.dayT);
   const dawnFog = Math.max(0, 1 - Math.abs(state.dayT - 0.06) / 0.17);
   const duskFog = Math.max(0, 1 - Math.abs(state.dayT - 0.8) / 0.12);
   state.fog = state.fogOverride !== null
     ? state.fogOverride
     : Math.min(0.85, 0.16 + dawnFog * 0.55 + duskFog * 0.34);
-  if (!state.dialogue && state.carrying && state.timeLeft !== null) {
+  if (state.started && !state.mapOpen && !state.dialogue && state.carrying && state.timeLeft !== null) {
     state.timeLeft = Math.max(0, state.timeLeft - dt);
   }
-  if (!(keys.has('shift') && state.player.moving)) {
+  if (!state.sprinting) {
     state.stamina = Math.min(100, state.stamina + dt * 15);
   }
   updatePlayer(dt);
   updatePeople(dt);
+  updateTutorial();
   const viewW = 1280 / state.cam.zoom;
   const viewH = 720 / state.cam.zoom;
   const targetX = Math.max(viewW / 2 - 160, Math.min(WORLD.w - viewW / 2 + 160, state.player.x));
@@ -450,6 +587,7 @@ function update(dt) {
 // screenshots/ are honest renders of this code at its best.
 function stageShot(n) {
   state.started = true;
+  state.tutorialDone = true;
   state.coins = 38;
   state.hearts = 2;
   state.shellsTaken = new Set([0, 4, 9]);

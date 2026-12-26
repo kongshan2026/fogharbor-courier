@@ -322,9 +322,17 @@ function drawClockTower(ctx, dayT, dark) {
   ctx.beginPath();
   ctx.arc(x, y - 88, 27, 0, Math.PI * 2);
   ctx.stroke();
-  const hour = (dayT * 24 + 6) % 12;
-  const ha = (hour / 12) * Math.PI * 2 - Math.PI / 2;
-  const ma = ((dayT * 24 * 60) % 60) / 60 * Math.PI * 2 - Math.PI / 2;
+  // Same piecewise dayT->hours mapping as the HUD clock (hud.js clockLabel),
+  // so the tower dial and the HUD never disagree.
+  const stops = [[0, 6], [0.5, 12.5], [0.78, 18.67], [0.92, 22], [1, 30]];
+  let hours = 6;
+  for (let i = 0; i + 1 < stops.length; i++) {
+    const [a, ha0] = stops[i];
+    const [b, hb0] = stops[i + 1];
+    if (dayT >= a && dayT <= b) hours = ha0 + (hb0 - ha0) * ((dayT - a) / (b - a));
+  }
+  const ha = ((hours % 12) / 12) * Math.PI * 2 - Math.PI / 2;
+  const ma = ((hours % 1) * 60) / 60 * Math.PI * 2 - Math.PI / 2;
   ctx.strokeStyle = '#33424e';
   ctx.lineWidth = 5;
   ctx.beginPath();
@@ -735,8 +743,17 @@ function drawRoute(ctx, s, t) {
   const p = s.player;
   const o = s.objective;
   ctx.save();
-  ctx.strokeStyle = 'rgba(255,214,90,0.95)';
-  ctx.lineWidth = 5;
+  // Dark underlay first so the golden route reads on bright grass and sand.
+  ctx.strokeStyle = 'rgba(90,55,0,0.55)';
+  ctx.lineWidth = 10;
+  ctx.setLineDash([]);
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(p.x, p.y - 6);
+  ctx.quadraticCurveTo((p.x + o.x) / 2, (p.y + o.y) / 2 - 60, o.x, o.y - 10);
+  ctx.stroke();
+  ctx.strokeStyle = 'rgba(255,214,90,0.98)';
+  ctx.lineWidth = 6.5;
   ctx.setLineDash([4, 16]);
   ctx.lineCap = 'round';
   ctx.lineDashOffset = -t * 46;
@@ -752,13 +769,25 @@ function drawRoute(ctx, s, t) {
   // Beacon pillar and bouncing pin at the objective.
   const grad = ctx.createLinearGradient(0, o.y - 190, 0, o.y);
   grad.addColorStop(0, 'rgba(255,220,110,0)');
-  grad.addColorStop(1, 'rgba(255,220,110,0.4)');
+  grad.addColorStop(1, 'rgba(255,220,110,0.55)');
   ctx.fillStyle = grad;
-  ctx.fillRect(o.x - 13, o.y - 190, 26, 190);
-  const pinY = o.y - 118 + Math.sin(t * 3.2) * 8;
+  ctx.fillRect(o.x - 19, o.y - 210, 38, 210);
+  // Pulsing ground ring: the exact spot to stand and press E.
+  const ringR = 44 + Math.sin(t * 3.4) * 7;
+  ctx.strokeStyle = 'rgba(255,190,40,0.95)';
+  ctx.lineWidth = 5;
+  ctx.beginPath();
+  ctx.ellipse(o.x, o.y + 8, ringR, ringR * 0.42, 0, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.strokeStyle = 'rgba(255,240,190,0.8)';
+  ctx.lineWidth = 2.5;
+  ctx.beginPath();
+  ctx.ellipse(o.x, o.y + 8, ringR * 0.72, ringR * 0.3, 0, 0, Math.PI * 2);
+  ctx.stroke();
+  const pinY = o.y - 128 + Math.sin(t * 3.2) * 9;
   ctx.fillStyle = '#e0a32e';
   ctx.beginPath();
-  ctx.arc(o.x, pinY, 21, 0, Math.PI * 2);
+  ctx.arc(o.x, pinY, 26, 0, Math.PI * 2);
   ctx.fill();
   ctx.beginPath();
   ctx.moveTo(o.x - 13, pinY + 14);
@@ -767,13 +796,36 @@ function drawRoute(ctx, s, t) {
   ctx.closePath();
   ctx.fill();
   ctx.fillStyle = '#fff';
-  ctx.font = '900 24px Georgia, serif';
+  ctx.font = '900 30px Georgia, serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillText(s.carrying ? '✓' : '!', o.x, pinY + 1);
   if (s.waypoint) {
-    blob(ctx, s.waypoint.x, s.waypoint.y, 10, 'rgba(255,255,255,0.9)');
-    blob(ctx, s.waypoint.x, s.waypoint.y, 5, '#4f83c2');
+    const w = s.waypoint;
+    ctx.save();
+    ctx.strokeStyle = 'rgba(255,255,255,0.75)';
+    ctx.lineWidth = 3.5;
+    ctx.setLineDash([3, 11]);
+    ctx.lineCap = 'round';
+    ctx.lineDashOffset = -t * 34;
+    ctx.beginPath();
+    ctx.moveTo(p.x, p.y - 4);
+    ctx.lineTo(w.x, w.y);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    // Expanding ripple from the tap, then a steady pulse while walking.
+    const age = w.at ? Math.max(0, performance.now() / 1000 - w.at) : 1;
+    for (let i = 0; i < 3; i++) {
+      const phase = ((age * 1.4 + i / 3) % 1);
+      ctx.strokeStyle = `rgba(120,200,255,${0.85 * (1 - phase)})`;
+      ctx.lineWidth = 4 - phase * 2;
+      ctx.beginPath();
+      ctx.ellipse(w.x, w.y, 12 + phase * 46, (12 + phase * 46) * 0.45, 0, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    blob(ctx, w.x, w.y, 11, 'rgba(255,255,255,0.95)');
+    blob(ctx, w.x, w.y, 6, '#2c7fd4');
+    ctx.restore();
   }
 }
 
@@ -915,6 +967,65 @@ export function drawWorld(ctx, s, t) {
   drawRoute(ctx, s, t);
   drawFogAndTint(ctx, s, t, dark);
   ctx.restore();
+
+  // Drifting pollen / fireflies: cheap atmosphere, brighter at dusk.
+  {
+    const rand = seeded(4242);
+    ctx.save();
+    for (let i = 0; i < 42; i++) {
+      const bx = rand() * VIEW_W;
+      const by = rand() * VIEW_H;
+      const x = (bx + Math.sin(t * 0.35 + i * 1.7) * 26 + t * 7) % VIEW_W;
+      const y = by + Math.cos(t * 0.5 + i * 2.3) * 16;
+      const tw = 0.35 + 0.65 * Math.abs(Math.sin(t * 1.3 + i));
+      ctx.fillStyle = `rgba(255,236,170,${(0.10 + dark * 0.4) * tw})`;
+      ctx.beginPath();
+      ctx.arc(x, y, 1.8 + (i % 3), 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  // Big edge arrow when the objective is off-screen: never wonder which way.
+  if (s.objective && s.started && !s.mapOpen) {
+    const sx = VIEW_W / 2 + (s.objective.x - s.cam.x) * s.cam.zoom;
+    const sy = VIEW_H / 2 + (s.objective.y - s.cam.y) * s.cam.zoom;
+    if (sx < 30 || sx > VIEW_W - 30 || sy < 30 || sy > VIEW_H - 30) {
+      const cx = VIEW_W / 2;
+      const cy = VIEW_H / 2;
+      const ang = Math.atan2(sy - cy, sx - cx);
+      const ex = Math.max(64, Math.min(VIEW_W - 64, sx));
+      const ey = Math.max(120, Math.min(VIEW_H - 84, sy));
+      const bob = Math.sin(t * 4) * 5;
+      ctx.save();
+      ctx.translate(ex + Math.cos(ang) * bob, ey + Math.sin(ang) * bob);
+      ctx.rotate(ang);
+      ctx.fillStyle = '#e0a32e';
+      ctx.strokeStyle = 'rgba(90,55,0,0.8)';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(30, 0);
+      ctx.lineTo(-16, -20);
+      ctx.lineTo(-6, 0);
+      ctx.lineTo(-16, 20);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+      const dist = Math.round(Math.hypot(s.objective.x - s.player.x, s.objective.y - s.player.y) / 10);
+      ctx.font = '700 15px Georgia, serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = 'rgba(18,36,46,0.8)';
+      const label = `${s.carrying ? '✓' : '!'} ${dist}m`;
+      const lw = ctx.measureText(label).width + 20;
+      ctx.beginPath();
+      ctx.roundRect(ex - lw / 2, ey + 26, lw, 26, 8);
+      ctx.fill();
+      ctx.fillStyle = '#ffe2aa';
+      ctx.fillText(label, ex, ey + 40);
+    }
+  }
 
   // Soft vignette.
   const v = ctx.createRadialGradient(VIEW_W / 2, VIEW_H / 2, VIEW_H * 0.42, VIEW_W / 2, VIEW_H / 2, VIEW_H * 0.95);

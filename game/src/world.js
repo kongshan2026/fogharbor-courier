@@ -50,7 +50,7 @@ export const PEOPLE = [
   { id: 'tomas', name: 'Tomas the clockkeeper', x: 1235, y: 845, home: 'clock', coat: '#3f6d8e', hair: '#d8d3c8', wander: 30 },
   { id: 'aiko', name: 'Aiko of the shrine', x: 685, y: 405, home: 'shrine', coat: '#e8e3d5', hair: '#22202a', wander: 24 },
   { id: 'bram', name: 'Bram the ferryman', x: 1985, y: 815, home: 'dock', coat: '#2e7d6b', hair: '#6b4a2f', wander: 34 },
-  { id: 'wren', name: 'Wren the lightkeeper', x: 2135, y: 395, home: 'lighthouse', coat: '#e0a32e', hair: '#8a3b2e', wander: 26 },
+  { id: 'wren', name: 'Wren the lightkeeper', x: 2110, y: 430, home: 'lighthouse', coat: '#e0a32e', hair: '#8a3b2e', wander: 26 },
   { id: 'pip', name: 'Pip', x: 1080, y: 905, home: 'clock', coat: '#7a9e43', hair: '#2c2118', wander: 90 },
   { id: 'sana', name: 'Sana', x: 395, y: 1085, home: 'market', coat: '#8e5ea2', hair: '#191921', wander: 80 },
   { id: 'jo', name: 'Old Jo', x: 1770, y: 790, home: 'dock', coat: '#6d6d6d', hair: '#cfcfcf', wander: 70 },
@@ -106,7 +106,7 @@ export const QUESTS = [
 export const SHELLS = [
   [300, 1150], [760, 1180], [1250, 1520], [1420, 1470], [1080, 1455],
   [2050, 480], [2240, 300], [1960, 250], [420, 300], [1560, 1180],
-  [1800, 560], [620, 1230],
+  [1800, 560], [650, 1170],
 ];
 
 export function seeded(seed) {

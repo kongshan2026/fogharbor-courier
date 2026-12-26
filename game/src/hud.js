@@ -170,8 +170,51 @@ function clockLabel(dayT) {
   return `${hh}:${mm} · ${phase}`;
 }
 
+const PERSON_ZH = { mara: '玛拉', tomas: '托马斯', aiko: '爱子', bram: '布拉姆', wren: '伦恩' };
+const PLACE_ZH = { market: '鱼市', clock: '钟楼', shrine: '山丘神社', dock: '渡船码头', lighthouse: '雾港灯塔' };
+const HOME_OF = { mara: 'market', tomas: 'clock', aiko: 'shrine', bram: 'dock', wren: 'lighthouse' };
+const ITEM_ZH = {
+  'a crate of smoked fish': '一箱熏鱼', 'the mended festival bells': '修好的祭典铃',
+  'a bundle of prayer ribbons': '一束祈愿丝带', 'a roll of new sailcloth': '一卷新帆布',
+  'a can of lighthouse lamp oil': '一罐灯塔油', 'the letter with no name': '无名信',
+};
+
+function questZh(s) {
+  if (!s.quest) return '六单送完，自由逛岛找贝壳吧';
+  const who = s.carrying ? s.quest.to : s.quest.from;
+  const item = ITEM_ZH[s.quest.item] || s.quest.item;
+  const boatFirst = s.objective && s.objective.placeName.includes('boat at the pier');
+  if (boatFirst) return `第${s.questIdx + 1}/6单 · 先去码头按F上船，再找${PERSON_ZH[who] || who}`;
+  return s.carrying
+    ? `第${s.questIdx + 1}/6单 · 把${item}送给${PERSON_ZH[who]}（${PLACE_ZH[HOME_OF[who]]}），到跟前按E`
+    : `第${s.questIdx + 1}/6单 · 去${PLACE_ZH[HOME_OF[who]]}找${PERSON_ZH[who]}接${item}，到跟前按E`;
+}
+
+const TUTORIAL_STEPS = [
+  ['① Move: tap the ground, or WASD / arrow keys', '点地面走过去，或用方向键移动'],
+  ['② Walk to the glowing ! marker, press E to pick up', '走到发光的 ! 标记处，按 E 接单'],
+  ['③ Follow the golden dashed route, press E to deliver', '跟金色虚线走到收件人跟前，按 E 交付'],
+  ['④ Press F by your bicycle / boat to ride (see map M)', '在自行车或船边按 F 骑乘（按 M 看地图找车）'],
+];
+
+function drawTutorial(ctx, s) {
+  if (!s.started || s.tutorialDone || s.mapOpen) return;
+  const step = Math.min(s.tutorialStep || 0, 3);
+  const [en, zh] = TUTORIAL_STEPS[step];
+  panel(ctx, 400, 16, 480, 82, 'rgba(46,90,60,0.92)');
+  text(ctx, `Tutorial ${step + 1}/4 · 新手引导`, 640, 36, 13.5, '#ffe2aa', 700, 'center');
+  text(ctx, en, 640, 58, 16.5, '#ffffff', 700, 'center');
+  text(ctx, zh, 640, 80, 15.5, '#d8f2dc', 700, 'center');
+  for (let i = 0; i < 4; i++) {
+    ctx.fillStyle = i <= step ? '#ffd65a' : 'rgba(255,255,255,0.35)';
+    ctx.beginPath();
+    ctx.arc(640 - 33 + i * 22, 93, 4.5, 0, Math.PI * 2);
+    ctx.fill();
+  }
+}
+
 function drawTracker(ctx, s) {
-  panel(ctx, 18, 18, 404, s.quest ? (s.carrying && s.timeLeft !== null ? 182 : 152) : 116);
+  panel(ctx, 18, 18, 404, s.quest ? (s.carrying && s.timeLeft !== null ? 208 : 178) : 142);
   text(ctx, 'Fogharbor Courier · 雾港送信人', 38, 44, 21, '#ffe2aa');
   text(ctx, clockLabel(s.dayT) + (s.fog > 0.45 ? ' · thick fog' : s.fog > 0.2 ? ' · light fog' : ' · clear'), 38, 70, 14.5, '#b9d4de', 400);
   if (s.quest) {
@@ -180,14 +223,16 @@ function drawTracker(ctx, s) {
     text(ctx, `Delivery ${s.questIdx + 1} of 6 · ${s.quest.kind} parcel`, 38, 98, 14, '#ffd65a');
     const lines = wrap(ctx, `${verb} → ${target}`, 368, 17.5, 700);
     lines.slice(0, 2).forEach((line, i) => text(ctx, line, 38, 122 + i * 22, 17.5, '#ffffff'));
+    text(ctx, questZh(s), 38, 122 + Math.min(lines.length, 2) * 22 + 2, 14.5, '#ffe2aa', 700);
     if (s.carrying && s.timeLeft !== null) {
       const urgent = s.timeLeft < 25;
       text(ctx, urgent ? `⏳ ${Math.ceil(s.timeLeft)}s — hurry for the bonus!` : `⏳ bonus window ${Math.ceil(s.timeLeft)}s`,
-        38, 122 + Math.min(lines.length, 2) * 22 + 2, 14, urgent ? '#ff9d8a' : '#b9d4de', 400);
+        38, 122 + Math.min(lines.length, 2) * 22 + 26, 14, urgent ? '#ff9d8a' : '#b9d4de', 400);
     }
   } else {
     text(ctx, 'All six deliveries done. The island is yours —', 38, 98, 16.5, '#ffffff');
     text(ctx, 'find the 12 lost shells, or just wander.', 38, 122, 16.5, '#ffffff');
+    text(ctx, questZh(s), 38, 146, 14.5, '#ffe2aa', 700);
   }
 }
 
@@ -211,8 +256,8 @@ function drawStatus(ctx, s) {
 
 function drawControls(ctx, s) {
   const labelText = s.dialogue
-    ? 'E / click · next line'
-    : 'WASD move · Shift sprint · E talk / deliver · F bike & boat · M map · click set waypoint · wheel zoom';
+    ? 'E / click · next line 下一句'
+    : 'WASD/点地面 move移动 · E talk对话/交付 · F bike&boat载具 · M map地图 · N sound声音 · T skip tutorial跳过引导';
   ctx.font = '600 14.5px Georgia, serif';
   const w = ctx.measureText(labelText).width + 36;
   panel(ctx, W - w - 18, H - 46, w, 32, 'rgba(18,36,46,0.66)');
@@ -233,8 +278,9 @@ function drawToast(ctx, s, now) {
   if (!s.toast || now > s.toast.until) return;
   ctx.font = '700 19px Georgia, serif';
   const w = ctx.measureText(s.toast.text).width + 48;
-  panel(ctx, (W - w) / 2, 96, w, 44, 'rgba(46,90,60,0.9)');
-  text(ctx, s.toast.text, W / 2, 119, 19, '#ffffff', 700, 'center');
+  const ty = s.started && !s.tutorialDone ? 108 : 96;
+  panel(ctx, (W - w) / 2, ty, w, 44, 'rgba(46,90,60,0.9)');
+  text(ctx, s.toast.text, W / 2, ty + 23, 19, '#ffffff', 700, 'center');
 }
 
 function drawBigMap(ctx, s, t) {
@@ -352,9 +398,9 @@ function drawStart(ctx, s) {
   if (s.started) return;
   ctx.fillStyle = 'rgba(10,24,34,0.45)';
   ctx.fillRect(0, 0, W, H);
-  panel(ctx, 290, 128, 700, 430, 'rgba(20,42,54,0.94)');
-  text(ctx, 'Fogharbor Courier', W / 2, 196, 52, '#ffe2aa', 700, 'center');
-  text(ctx, '雾 港 送 信 人', W / 2, 244, 24, '#b9d4de', 400, 'center');
+  panel(ctx, 290, 104, 700, 486, 'rgba(20,42,54,0.94)');
+  text(ctx, 'Fogharbor Courier', W / 2, 178, 52, '#ffe2aa', 700, 'center');
+  text(ctx, '雾 港 送 信 人', W / 2, 226, 24, '#b9d4de', 400, 'center');
   const lines = [
     'One small island, five landmarks, six deliveries.',
     'Walk the shore roads, ride your bicycle through town,',
@@ -362,14 +408,16 @@ function drawStart(ctx, s) {
     '',
     'WASD / arrows · move      Shift · sprint',
     'E · talk, pick up, deliver      F · bicycle & boat',
-    'M · map      Click · waypoint      Wheel · zoom',
+    'M · map      N · sound on/off      Click · waypoint',
+    '点地面移动 · 走到发光标记按E接单 · 跟金色虚线交付',
+    '📱 On phones, rotate to landscape 横屏游玩画面更大',
   ];
-  lines.forEach((l, i) => text(ctx, l, W / 2, 300 + i * 31, 19, '#ffffff', 400, 'center'));
+  lines.forEach((l, i) => text(ctx, l, W / 2, 292 + i * 29, 18.5, '#ffffff', 400, 'center'));
   ctx.fillStyle = '#e0a32e';
   ctx.beginPath();
-  ctx.roundRect(W / 2 - 130, 478, 260, 54, 14);
+  ctx.roundRect(W / 2 - 160, 524, 320, 54, 14);
   ctx.fill();
-  text(ctx, '▶  Start delivering', W / 2, 506, 22, '#2c2118', 900, 'center');
+  text(ctx, '▶  Start delivering 开始送信', W / 2, 552, 22, '#2c2118', 900, 'center');
 }
 
 function drawFinished(ctx, s) {
@@ -393,6 +441,7 @@ export function drawHud(ctx, s, t, now) {
   drawStatus(ctx, s);
   drawControls(ctx, s);
   drawToast(ctx, s, now);
+  drawTutorial(ctx, s);
   drawDialogue(ctx, s);
   if (s.mapOpen) drawBigMap(ctx, s, t);
   drawFinished(ctx, s);
